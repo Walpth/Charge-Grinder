@@ -140,6 +140,13 @@ class HyprlandBackend(BaseCompositorBackend):
 
         threading.Thread(target=run_listener, name="hyprland-ipc-events", daemon=True).start()
 
+    def pointer_position(self) -> tuple[int, int]:
+        # Movement feedback must be fresh even within the window snapshot's TTL.
+        data = self._ipc_json("cursorpos")
+        if not isinstance(data, dict) or type(data.get("x")) is not int or type(data.get("y")) is not int:
+            raise WaylandBackendError(f"Invalid Hyprland cursorpos reply: {data!r}")
+        return data["x"], data["y"]
+
     def _active_title(self) -> str:
         try:
             data = self._ipc_json("activewindow")
