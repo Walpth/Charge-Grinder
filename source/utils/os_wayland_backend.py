@@ -62,6 +62,14 @@ def get_screen_size():
 
 def get_position():
     """Return (x, y) cursor position in the compositor's logical coordinates."""
+    try:
+        position = wl.get_backend().pointer_position()
+    except wl.WaylandBackendError as exc:
+        release_all()
+        raise FailSafeException(f"Cannot read compositor pointer position: {exc}") from exc
+    if position is not None:
+        return position
+
     _, root = _get_x_display()
     pointer = root.query_pointer()
     px, py = int(pointer.root_x), int(pointer.root_y)
@@ -656,8 +664,7 @@ def moveTo(x, y, duration=0, delay=0.0, tsize=(3.0, 3.0), offset_x=0, offset_y=0
             release_all()
             raise FailSafeException(
                 f"Mouse cannot reach ({end_x}, {end_y}); pointer reads ({start_x}, {start_y}) "
-                f"after {attempts} correction passes. Cursor position feedback appears broken "
-                "(XWayland pointer tracking / display scaling mismatch)."
+                f"after {attempts} correction passes. Check cursor position feedback and display scaling."
             )
 
         update_pointer_scale(raw_delta, raw_path[0], (start_x, start_y))        

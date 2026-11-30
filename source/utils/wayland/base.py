@@ -152,8 +152,9 @@ class BaseCompositorBackend:
     def outputs(self) -> list[tuple[int, int, int, int]]:
         return self.snapshot().outputs
 
-    def pointer_position(self) -> tuple[int, int]:
-        raise WaylandBackendError("Wayland pointer position is handled by the shared Linux input backend")
+    def pointer_position(self) -> Optional[tuple[int, int]]:
+        """Return the live global logical position, or None if unsupported."""
+        return None
 
     def keyboard_layout_state(self) -> Optional[dict[str, Any]]:
         return self.snapshot().keyboard_layout
