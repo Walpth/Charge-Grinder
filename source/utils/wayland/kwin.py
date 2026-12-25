@@ -30,8 +30,13 @@ class KWinBackend(BaseCompositorBackend):
         self._script_lock = threading.Lock()
         self._latest_payload: Optional[dict[str, Any]] = None
         self._latest_event = threading.Event()
-        self._latest_pointer: Optional[tuple[int, int]] = None
-        self._pointer_ready = threading.Event()
+        self._pointer_condition = threading.Condition()
+        self._pointer_result: Optional[tuple[int, int, int]] = None
+        self._pointer_request_id = 0
+        self._pointer_request_lock = threading.Lock()
+        self._pending_pointer_request_id: Optional[int] = None
+        self._pending_request_reply: Any = None
+        self._pending_request_timeout: Any = None
         self._closed = False
 
     @staticmethod
@@ -144,8 +149,21 @@ class KWinBackend(BaseCompositorBackend):
         dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
         bus = dbus.SessionBus()
         bus_name = dbus.service.BusName(self._service_name, bus, do_not_queue=True)
+        owner._glib = GLib
+        owner._dbus = dbus
 
         class Receiver(dbus.service.Object):
+            @dbus.service.method(
+                owner._interface_name, in_signature="", out_signature="u",
+                async_callbacks=("reply", "error"),
+            )
+            def NextRequest(self, reply: Any, error: Any) -> None:
+                if owner._pending_request_timeout is not None:
+                    owner._glib.source_remove(owner._pending_request_timeout)
+                owner._pending_request_reply = reply
+                owner._pending_request_timeout = owner._glib.timeout_add_seconds(10, owner._expire_request)
+                owner._reply_to_request_if_ready()
+
             @dbus.service.method(owner._interface_name, in_signature="s", out_signature="")
             def Result(self, payload: str) -> None:
                 try:
@@ -155,10 +173,12 @@ class KWinBackend(BaseCompositorBackend):
                 if not isinstance(parsed, dict):
                     return
                 cursor = parsed.get("cursor")
-                if isinstance(cursor, dict):
+                request_id = parsed.get("id")
+                if isinstance(cursor, dict) and isinstance(request_id, int):
                     try:
-                        owner._latest_pointer = (int(cursor["x"]), int(cursor["y"]))
-                        owner._pointer_ready.set()
+                        with owner._pointer_condition:
+                            owner._pointer_result = (request_id, int(cursor["x"]), int(cursor["y"]))
+                            owner._pointer_condition.notify_all()
                     except Exception:
                         pass
                     return
@@ -338,18 +358,16 @@ class KWinBackend(BaseCompositorBackend):
     connectSignal(workspace, "currentActivityChanged");
     connectSignal(workspace, "screensChanged");
 
-    // Pointer is pushed on its own channel, throttled, so it never triggers the
-    // window snapshot (which would re-enumerate every window on each mouse move).
-    var lastCursorSend = 0;
-    function sendCursor() {{
-        try {{
-            var now = new Date().getTime();
-            if (now - lastCursorSend < 8) return;
-            lastCursorSend = now;
-            send({{cursor: {{x: num(workspace.cursorPos.x), y: num(workspace.cursorPos.y)}}}});
-        }} catch (e) {{}}
+    function waitForRequest() {{
+        callDBus(SERVICE, PATH, IFACE, "NextRequest", function(id) {{
+            try {{
+                id = Number(id);
+                if (id > 0) send({{id: id, cursor: {{x: num(workspace.cursorPos.x), y: num(workspace.cursorPos.y)}}}});
+            }} catch (e) {{}}
+            waitForRequest();
+        }});
     }}
-    try {{ if (workspace.cursorPosChanged && workspace.cursorPosChanged.connect) workspace.cursorPosChanged.connect(sendCursor); }} catch (e) {{}}
+    waitForRequest();
 
     try {{
         var list = [];
@@ -361,9 +379,47 @@ class KWinBackend(BaseCompositorBackend):
     }} catch (e) {{}}
 
     snapshot();
-    try {{ send({{cursor: {{x: num(workspace.cursorPos.x), y: num(workspace.cursorPos.y)}}}}); }} catch (e) {{}}
 }})();
 '''
+
+    def _expire_request(self) -> bool:
+        reply = self._pending_request_reply
+        self._pending_request_reply = None
+        self._pending_request_timeout = None
+        if reply is not None:
+            try:
+                reply(self._dbus.UInt32(0))
+            except Exception:
+                pass
+        return False
+
+    def _reply_to_request_if_ready(self) -> bool:
+        request_id = self._pending_pointer_request_id
+        reply = self._pending_request_reply
+        if request_id is None or reply is None:
+            return False
+        self._pending_pointer_request_id = None
+        self._pending_request_reply = None
+        if self._pending_request_timeout is not None:
+            self._glib.source_remove(self._pending_request_timeout)
+            self._pending_request_timeout = None
+        try:
+            reply(self._dbus.UInt32(request_id))
+        except Exception:
+            pass
+        return False
+
+    def _reload_script(self) -> None:
+        if self._script_path is None:
+            raise WaylandBackendError("KWin backend script path is unavailable")
+        with self._script_lock:
+            if self._pending_request_timeout is not None:
+                self._glib.source_remove(self._pending_request_timeout)
+                self._pending_request_timeout = None
+            self._pending_request_reply = None
+            self._pending_pointer_request_id = None
+            self._script_id = self._load_script(self._script_path, self._plugin_name)
+            self._call_script_method(self._script_id, "run", timeout=2.0)
 
     def _ensure_script_loaded(self) -> None:
         if self._script_id is not None and self._receiver is not None:
@@ -463,9 +519,21 @@ class KWinBackend(BaseCompositorBackend):
 
     def pointer_position(self) -> tuple[int, int]:
         self._ensure_script_loaded()
-        if self._latest_pointer is None:
-            self._pointer_ready.wait(timeout=1.0)
-        pointer = self._latest_pointer
-        if pointer is None:
-            raise WaylandBackendError("KWin reported no cursor position")
-        return pointer
+        with self._pointer_request_lock:
+            for attempt in range(2):
+                with self._pointer_condition:
+                    self._pointer_request_id += 1
+                    request_id = self._pointer_request_id
+                    self._pending_pointer_request_id = request_id
+                self._glib.idle_add(self._reply_to_request_if_ready)
+                with self._pointer_condition:
+                    ready = self._pointer_condition.wait_for(
+                        lambda: self._pointer_result is not None and self._pointer_result[0] == request_id,
+                        timeout=1.0,
+                    )
+                    result = self._pointer_result
+                if ready and result is not None:
+                    return result[1], result[2]
+                if attempt == 0:
+                    self._reload_script()
+            raise WaylandBackendError("Timed out waiting for KWin cursor position")
