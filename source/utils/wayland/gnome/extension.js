@@ -10,6 +10,9 @@ const DBUS_XML = `
     <method name="Snapshot">
       <arg type="s" direction="out" name="json"/>
     </method>
+    <method name="GetPointer">
+      <arg type="s" direction="out" name="result"/>
+    </method>
   </interface>
 </node>`;
 
@@ -183,6 +186,15 @@ export default class CGrinderMutterExtension extends Extension {
         return 'ok';
     }
 
+    GetPointer() {
+        try {
+            const [x, y] = global.get_pointer();
+            return `${Math.round(x)},${Math.round(y)}`;
+        } catch (e) {
+            return '';
+        }
+    }
+
     Snapshot() {
         const windows = [];
         const liveWindows = new Set();
@@ -219,7 +231,7 @@ export default class CGrinderMutterExtension extends Extension {
 
         return JSON.stringify({
             backend: 'mutter',
-            bridgeVersion: 4,
+            bridgeVersion: 5,
             revision: this._revision || 0,
             activeTitle,
             windows,

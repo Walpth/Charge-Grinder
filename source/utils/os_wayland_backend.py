@@ -1,5 +1,5 @@
 # Linux (Wayland) port
-# Extra dependencies: python-xlib (pointer/keymap via XWayland), evdev (uinput),
+# Extra dependencies: python-xlib (Sway pointer fallback/keymap via XWayland), evdev (uinput),
 # PyGObject + GStreamer (PipeWire screen capture)
 
 import atexit, signal, threading
@@ -32,7 +32,7 @@ def easeOutElastic(t):
     return 2**(-10 * t) * math.sin((t * 10 - 0.75) * c4) + 1
 
 
-# --- X (XWayland) connection, used only for pointer position and layout-aware keycodes ---
+# --- XWayland connection, used for the Sway pointer fallback and layout-aware keycodes ---
 _disp = None
 _root = None
 _x_lock = threading.Lock()
@@ -63,7 +63,7 @@ def get_screen_size():
 def get_position():
     """Return (x, y) cursor position in the compositor's logical coordinates."""
     try:
-        position = wl.get_backend().pointer_position()
+        position = wl.get_position()
     except wl.WaylandBackendError as exc:
         release_all()
         raise FailSafeException(f"Cannot read compositor pointer position: {exc}") from exc

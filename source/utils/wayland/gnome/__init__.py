@@ -10,7 +10,7 @@ from ..base import WaylandBackendError, run, which
 
 
 EXTENSION_UUID = "cgrinder@local"
-REQUIRED_BRIDGE_VERSION = 4
+REQUIRED_BRIDGE_VERSION = 5
 BUS_NAME = os.environ.get("LINUX_BACKEND_MUTTER_BUS", "org.cgrinder.Mutter")
 OBJECT_PATH = os.environ.get("LINUX_BACKEND_MUTTER_PATH", "/org/cgrinder/Mutter")
 INTERFACE_NAME = os.environ.get("LINUX_BACKEND_MUTTER_IFACE", "org.cgrinder.Mutter")

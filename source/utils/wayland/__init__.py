@@ -119,6 +119,11 @@ def active_title() -> str:
         return ""
 
 
+def get_position() -> Optional[tuple[int, int]]:
+    """Return the compositor's live pointer position when the backend supports it."""
+    return get_backend().pointer_position()
+
+
 def find_window(name: str) -> Optional[WindowInfo]:
     return get_backend().find_window(name)
 
@@ -152,6 +157,7 @@ __all__ = [
     "get_virtual_screen_bounds",
     "get_screen_size",
     "active_title",
+    "get_position",
     "find_window",
     "content_rect",
     "register_window_frame",

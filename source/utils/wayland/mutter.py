@@ -39,6 +39,14 @@ class MutterBackend(BaseCompositorBackend):
                 "Install and enable the bundled GNOME extension."
             ) from exc
 
+    def pointer_position(self) -> tuple[int, int]:
+        raw = call_bridge("GetPointer", timeout=1.0)
+        try:
+            x_str, y_str = raw.split(",")
+            return int(x_str), int(y_str)
+        except (ValueError, AttributeError) as exc:
+            raise WaylandBackendError(f"Mutter extension returned no cursor position: {raw!r}") from exc
+
     def _raw_snapshot(self) -> Snapshot:
         data = self._call_json("Snapshot")
         try:

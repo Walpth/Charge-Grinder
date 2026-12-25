@@ -298,7 +298,9 @@ PACKS = {
     'LCBRegularCheckupBokGak'     : ((), (4, 5)),
     'TwiningThreads'              : ((5,), (5,)),
     'NocturnalSweepingBokGak'     : ((), (4, 5)),
+    'MnesticExperience'           : ((5,), (5,)),
     'TheWedgeDawnbreak'           : ((5,), (5,)),
+    'SpringCultivationBgk'        : ((), (5,)),
     'SlicersDicers'               : ((5,), (4,)),
     'TobeCleaved'                 : ((2, 3), (1, 2)),
     'PiercersPenetrators'         : ((5,), (4,)),
@@ -360,8 +362,12 @@ PACKS = {
     'LaManchaMaster'              : ((), (15,)),
     'Chachihu'                    : ((), (15,)),
     'MidspringDream2'             : ((), (15,)),
-    'The_BE'                      : ((), (3, 4, 5)),
-    'MnesticExperience'           : ((5,), (5,))
+    'Line6Tarnishing'             : ((), (15,)),
+    'Line6Recollection'           : ((), (15,)),
+    'Line6AffectionResentment'    : ((), (15,)),
+    'Line2Terminus'               : ((), (15,)),
+    'DifficultCustomers'          : ((), (15,)),
+    'The_BE'                      : ((), (3, 4, 5))
 }
 
 def packs_to_floors(packs, hard=False):
@@ -414,8 +420,13 @@ if __name__ == "__main__":
     count = 0
     for name, floors in PACKS.items():
         easy, hard = floors
-        
-        if 5 in hard:
+
+        try:
+            path = PTH[name]
+        except KeyError as err:
+            raise RuntimeError(f'Failed to parse "{name}" pack')
+
+        if 15 in hard:
             print(f"{name}")
             count += 1
         

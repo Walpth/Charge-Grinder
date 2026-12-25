@@ -30,6 +30,8 @@ class KWinBackend(BaseCompositorBackend):
         self._script_lock = threading.Lock()
         self._latest_payload: Optional[dict[str, Any]] = None
         self._latest_event = threading.Event()
+        self._latest_pointer: Optional[tuple[int, int]] = None
+        self._pointer_ready = threading.Event()
         self._closed = False
 
     @staticmethod
@@ -148,12 +150,21 @@ class KWinBackend(BaseCompositorBackend):
             def Result(self, payload: str) -> None:
                 try:
                     parsed = json.loads(str(payload))
-                    if isinstance(parsed, dict):
-                        owner._latest_payload = parsed
-                        owner._latest_event.set()
-                        owner._invalidate_cache()
                 except Exception:
-                    pass
+                    return
+                if not isinstance(parsed, dict):
+                    return
+                cursor = parsed.get("cursor")
+                if isinstance(cursor, dict):
+                    try:
+                        owner._latest_pointer = (int(cursor["x"]), int(cursor["y"]))
+                        owner._pointer_ready.set()
+                    except Exception:
+                        pass
+                    return
+                owner._latest_payload = parsed
+                owner._latest_event.set()
+                owner._invalidate_cache()
 
         receiver_obj = Receiver(bus, self._object_path)
         loop = GLib.MainLoop()
@@ -327,6 +338,19 @@ class KWinBackend(BaseCompositorBackend):
     connectSignal(workspace, "currentActivityChanged");
     connectSignal(workspace, "screensChanged");
 
+    // Pointer is pushed on its own channel, throttled, so it never triggers the
+    // window snapshot (which would re-enumerate every window on each mouse move).
+    var lastCursorSend = 0;
+    function sendCursor() {{
+        try {{
+            var now = new Date().getTime();
+            if (now - lastCursorSend < 8) return;
+            lastCursorSend = now;
+            send({{cursor: {{x: num(workspace.cursorPos.x), y: num(workspace.cursorPos.y)}}}});
+        }} catch (e) {{}}
+    }}
+    try {{ if (workspace.cursorPosChanged && workspace.cursorPosChanged.connect) workspace.cursorPosChanged.connect(sendCursor); }} catch (e) {{}}
+
     try {{
         var list = [];
         try {{ if (workspace.stackingOrder) list = workspace.stackingOrder; }} catch (e) {{}}
@@ -337,6 +361,7 @@ class KWinBackend(BaseCompositorBackend):
     }} catch (e) {{}}
 
     snapshot();
+    try {{ send({{cursor: {{x: num(workspace.cursorPos.x), y: num(workspace.cursorPos.y)}}}}); }} catch (e) {{}}
 }})();
 '''
 
@@ -435,3 +460,12 @@ class KWinBackend(BaseCompositorBackend):
         if not isinstance(data, dict):
             raise WaylandBackendError("No KWin snapshot available")
         return self._payload_to_snapshot(data)
+
+    def pointer_position(self) -> tuple[int, int]:
+        self._ensure_script_loaded()
+        if self._latest_pointer is None:
+            self._pointer_ready.wait(timeout=1.0)
+        pointer = self._latest_pointer
+        if pointer is None:
+            raise WaylandBackendError("KWin reported no cursor position")
+        return pointer
